@@ -1,0 +1,7 @@
+{
+  "environment": "Linux aarch64 Python3.12.16 NumPy2.0.2 BLAS threads1",
+  "protocol": "threads1 warmup1 repeat5 max traced peak and median time; no process launch; every numpy allocation traced",
+  "R01_reference_traced_peak_bytes": 25680464,
+  "R02_small_batch_reference_traced_peak_bytes": 5548984,
+  "source": "Measured before pilot writing. Fixed resource envelopes; raw data retained externally."
+}
