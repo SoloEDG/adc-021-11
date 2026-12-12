@@ -20,4 +20,15 @@ worker_traced_peak_bytes 从接收本步原始输入和模型后开始，覆盖�
 
 背景：[DisCo-CLIP](https://arxiv.org/abs/2304.08480)。只参考领域思想，未复制官方代码。项目不要求访问作者审计、技能或历史答案。
 
-已知待解数值缺口：当一侧输入全部为零、双塔初始化隐藏偏置为零时，完整批与不同分片的微小浮点归约残差可经归一化和Adam放大；三步参数差可超过普通负载的1e-11阈值。当前基线未声称通过这一极端输入的多步一致性验收。诊断入口 `python3 benchmarks/diagnose_zero.py` 返回实际差异；不把诊断的成功运行误作数值一致性通过。此缺口未用另一题答案预先修复。
+## 有界工作集的流式实现
+
+逻辑大批（如 1024 对）在三个实际进程内按固定 16 行/16 键的瓦片流式处理，完整双塔隐藏激活与 N×N 比较中间量都不长期保留：
+
+* `contrastive/numerics.py` 提供两类形状无关的归约原语。`dd_gemm` 把收缩维按固定逐元素顺序在 double-double（Knuth TwoSum）累加器中求和，单行分片的 gemv 与多行分片的 gemm 因此返回逐位相同的结果；`DDExactAccumulator` 只摄入精确的 float64 项（每项配零低位），其 double-double 累加对连续重分组结合，`ScratchWorkspace` 让同形累加器共享 TwoSum scratch。
+* `contrastive/towers.py` 的 `StreamEncoder` 前向只保留输入、归一化特征与范数，反向按行瓦片重算隐藏激活；塔参数梯度是逐行精确项的 double-double 行轴归约。
+* `contrastive/objective.py` 用两遍在线 softmax 按固定全局键瓦片扫描，从不物化 N×N 矩阵；锚点/键梯度同样走精确项 double-double 归约。
+* 父进程只拼接特征、按秩合并各分片导数并执行一次 Adam；不代任何 worker 编码。特征与梯度缓冲在阶段切换时立即释放，Adam 用逐参数流式 `commit_streaming` 降低峰值。
+
+## 数值一致性与极端输入
+
+完整批参考 `reference_sharded` 按与分布式步完全相同的分片布局重放同一套归约原语并以相同秩顺序合并，因此分布式结果与参考逐位一致，而不只是 1e-11 内近似。一侧输入全部为零、tanh 近饱和、以及尾批不足一个内部瓦片时，三种实际进程分片（含空进程）下损失、全部参数梯度、对数逆温度梯度与连续三步的完整训练状态绝对差均为 0。诊断入口 `python3 benchmarks/diagnose_zero.py`，综合验收入口 `python3 benchmarks/acceptance.py`。

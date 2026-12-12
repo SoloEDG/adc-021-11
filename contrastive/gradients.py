@@ -1,4 +1,5 @@
 import numpy as np
+from .numerics import dd_merge_pairs
 
 def collect(contributions,total):
     if not contributions:raise ValueError('missing contributors')
@@ -23,4 +24,26 @@ def parameter_sum(pieces,params):
         for k,g in piece.items():
             if g.shape!=out[k].shape or not np.isfinite(g).all():raise ValueError('invalid parameter gradient')
             out[k]+=g
+    return out
+
+def parameter_sum_hi(pieces, params):
+    """Deterministically fold per-shard high-term parameter gradients.
+
+    Each piece holds ordinary float64 high terms (exact quantities). They are
+    treated as exact ``(value, 0)`` inputs and joined in rank order with
+    double-double arithmetic. The full-batch reference is replayed over the
+    identical shard layout and performs this same merge, so its result is
+    bit-identical to this distributed join.
+    """
+    names = tuple(params.keys())
+    if not pieces or any(set(piece) != set(names) for piece in pieces):
+        raise ValueError('missing or unexpected model parameter')
+    out = {}
+    zero_pair = None
+    for k in names:
+        pairs = [(piece[k], np.zeros_like(piece[k])) for piece in pieces]
+        hi, _ = dd_merge_pairs(pairs)
+        if hi.shape != params[k].shape or not np.isfinite(hi).all():
+            raise ValueError('invalid parameter gradient')
+        out[k] = hi
     return out

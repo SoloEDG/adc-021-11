@@ -27,12 +27,17 @@ class Session:
     def send(self,rank,phase,payload):
         import pickle
         msg=(self.step,phase,payload)
-        self.bytes_sent+=len(pickle.dumps(msg,protocol=5))
-        self._bounded(lambda:self.connections[rank].send(msg))
+        # Serialize once: the same bytes are counted and transmitted, avoiding
+        # a second full-size pickle buffer during large gradient exchanges.
+        frame=pickle.dumps(msg,protocol=5)
+        self.bytes_sent+=len(frame)
+        self._bounded(lambda:self.connections[rank].send_bytes(frame))
     def receive(self,phase):
+        import pickle
         out=[]
         for rank,conn in enumerate(self.connections):
-            step,kind,payload=self._bounded(conn.recv)
+            frame=self._bounded(conn.recv_bytes)
+            step,kind,payload=pickle.loads(frame)
             if step!=self.step or kind!=phase:
                 self.failed=True
                 raise RuntimeError('phase/step mismatch')
@@ -40,8 +45,9 @@ class Session:
         return out
 
 def worker_receive(conn,step,phase):
-    msg=conn.recv()
-    if msg is None:raise EOFError('session closed')
-    got,kind,value=msg
+    import pickle
+    frame=conn.recv_bytes()
+    if frame is None:raise EOFError('session closed')
+    got,kind,value=pickle.loads(frame)
     if got!=step or kind!=phase:raise RuntimeError('worker phase mismatch')
     return value

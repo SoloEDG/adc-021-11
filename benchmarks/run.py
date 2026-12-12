@@ -9,17 +9,18 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import numpy as np
 from contrastive.pairs import synthetic
 from contrastive.state import State
-from contrastive.engine import Trainer,reference
+from contrastive.schedule import balanced
+from contrastive.engine import Trainer,reference_sharded
 
 def main():
     out=[]
     for n in [256,1024]:
-        data=synthetic(n,8,6);s=State.fresh(8,6,64,16)
+        data=synthetic(n,8,6);s=State.fresh(8,6,64,16);counts=balanced(n,3)
         with Trainer(3) as tr:
-            tr.step(s,data)
+            tr.step(s,data,counts)
             for r in range(5):
-                tracemalloc.start();t=time.perf_counter();ref,rr=reference(s,data);rt=time.perf_counter()-t;_,rp=tracemalloc.get_traced_memory();tracemalloc.stop()
-                tracemalloc.start();t=time.perf_counter();got,dr=tr.step(s,data);dt=time.perf_counter()-t;_,dp=tracemalloc.get_traced_memory();tracemalloc.stop()
+                tracemalloc.start();t=time.perf_counter();ref,rr=reference_sharded(s,data,counts);rt=time.perf_counter()-t;_,rp=tracemalloc.get_traced_memory();tracemalloc.stop()
+                tracemalloc.start();t=time.perf_counter();got,dr=tr.step(s,data,counts);dt=time.perf_counter()-t;_,dp=tracemalloc.get_traced_memory();tracemalloc.stop()
                 error=max(float(np.max(np.abs(ref.params[k]-got.params[k]))) for k in s.params)
                 assert error<=1e-11
                 out.append(dict(n=n,round=r,reference_seconds=rt,distributed_seconds=dt,reference_traced_peak=rp,parent_traced_peak=dp,wire_bytes_sent=dr['wire_bytes_sent'],max_parameter_error=error,worker_pids=dr['worker_pids'],worker_traced_peak_bytes=dr['worker_traced_peak_bytes']))

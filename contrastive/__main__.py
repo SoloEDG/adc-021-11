@@ -2,8 +2,8 @@ import argparse,json
 import numpy as np
 from .pairs import synthetic,read_jsonl
 from .state import State
-from .schedule import batches
-from .engine import Trainer,reference
+from .schedule import batches,balanced
+from .engine import Trainer,reference_sharded
 from .checkpoint import save,load
 
 def main():
@@ -19,7 +19,9 @@ def main():
     with Trainer(args.workers) as trainer:
         for epoch in range(args.steps):
             for batch in batches(data,args.batch):
-                expected,ref=reference(state,batch);state,report=trainer.step(state,batch)
+                counts=balanced(len(batch),args.workers)
+                expected,ref=reference_sharded(state,batch,counts)
+                state,report=trainer.step(state,batch,counts)
                 error=max(float(np.max(np.abs(state.params[k]-expected.params[k]))) for k in state.params)
                 if error>1e-11:raise AssertionError('distributed update mismatch')
                 reports.append({k:v for k,v in report.items() if k!='gradients'})

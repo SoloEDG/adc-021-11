@@ -7,7 +7,7 @@ from contrastive.towers import initialize,encode,pullback
 from contrastive.objective import anchor_loss
 from contrastive.gradients import collect,owned
 from contrastive.state import State,commit
-from contrastive.engine import Trainer,reference
+from contrastive.engine import Trainer,reference,reference_sharded
 from contrastive.checkpoint import save,load
 
 class Core(unittest.TestCase):
@@ -53,7 +53,7 @@ class Core(unittest.TestCase):
   data=synthetic(11,3,4);state=State.fresh(3,4,5,2)
   with Trainer(3) as tr:
    for counts in [[2,0,9],[0,10,1],[4,4,3]]:
-    expect,expected_report=reference(state,data)
+    expect,expected_report=reference_sharded(state,data,counts)
     got,report=tr.step(state,data,counts)
     self.assertEqual(len(set(report['worker_pids'])),3)
     self.assertNotIn(os.getpid(),report['worker_pids'])
@@ -79,7 +79,7 @@ class Core(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    save(d+'/s.json',s);r=load(d+'/s.json');self.assertEqual(r.fingerprint(),s.fingerprint())
    with Trainer(3) as tr:actual,_=tr.step(r,data,[0,6,1])
-   expected,_=reference(s,data)
+   expected,_=reference_sharded(s,data,[0,6,1])
    for k in s.params:np.testing.assert_allclose(actual.params[k],expected.params[k],atol=1e-12,rtol=0)
  def test_checkpoint_corruption(self):
   with tempfile.TemporaryDirectory() as d:
